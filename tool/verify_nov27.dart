@@ -1,14 +1,14 @@
-import 'package:app_cafetese_5601/core/models/order_status.dart';
-import 'package:app_cafetese_5601/core/models/pedido.dart';
-import 'package:app_cafetese_5601/core/models/producto.dart';
-import 'package:app_cafetese_5601/core/security/access_policy.dart';
-import 'package:app_cafetese_5601/features/admin/data/in_memory_admin_repository.dart';
-import 'package:app_cafetese_5601/features/admin/domain/admin_operations_service.dart';
+import '../lib/core/models/order_status.dart';
+import '../lib/core/models/pedido.dart';
+import '../lib/core/models/producto.dart';
+import '../lib/core/security/access_policy.dart';
+import '../lib/features/admin/data/in_memory_admin_repository.dart';
+import '../lib/features/admin/domain/admin_operations_service.dart';
 
 Future<void> main() async {
   final repo = InMemoryAdminRepository(
     initialProducts: [
-      const Producto(
+      Producto(
         idProducto: 'prod-01',
         nombre: 'Torta de milanesa',
         precio: 38.0,
@@ -84,12 +84,10 @@ Future<void> main() async {
   assert(pedido.estado == OrderStatus.listo);
 
   pedido = await service.advanceOrderStatus(
-    actorRole: actorRoleAdmin(),
+    actorRole: UserRole.admin,
     pedido: pedido,
   );
   assert(pedido.estado == OrderStatus.entregado);
 
   print('OK: Verificacion del 27 de noviembre completada.');
 }
-
-UserRole actorRoleAdmin() => UserRole.admin;
