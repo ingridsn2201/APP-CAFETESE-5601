@@ -3,8 +3,10 @@ import '../../../core/models/order_status.dart';
 import '../../../core/models/pedido.dart';
 import '../../../core/models/producto.dart';
 import '../../../core/security/access_policy.dart';
+import '../domain/admin_order_filter.dart';
 import '../domain/admin_order_repository.dart';
 import '../domain/admin_product_repository.dart';
+import 'admin_summary_snapshot.dart';
 
 class AdminPermissionException implements Exception {
   final String message;
@@ -42,7 +44,9 @@ class InMemoryAdminRepository
   Producto _normalizeProduct(Producto producto) {
     final cleanName = producto.nombre.trim();
     if (cleanName.isEmpty) {
-      throw const AdminValidationException('El nombre del producto es obligatorio.');
+      throw const AdminValidationException(
+        'El nombre del producto es obligatorio.',
+      );
     }
     if (producto.precio < 0) {
       throw const AdminValidationException('El precio no puede ser negativo.');
@@ -58,8 +62,7 @@ class InMemoryAdminRepository
   }
 
   void _requireAdmin(UserRole? role, String actionDescription) {
-    if (!AccessPolicy.canManageProducts(role) &&
-        role != UserRole.admin) {
+    if (!AccessPolicy.canManageProducts(role) && role != UserRole.admin) {
       throw AdminPermissionException(
         'Acceso denegado para: $actionDescription.',
       );
@@ -173,6 +176,30 @@ class InMemoryAdminRepository
     return all
         .where((order) => order.estado.firestoreValue == status.firestoreValue)
         .toList(growable: false);
+  }
+
+  @override
+  Future<List<Pedido>> getFilteredOrders({
+    required UserRole? actorRole,
+    required AdminOrderFilter filter,
+  }) async {
+    final all = await getAllOrders(actorRole: actorRole);
+    return all.where(filter.matches).toList(growable: false);
+  }
+
+  Future<AdminSummarySnapshot> buildSummary({
+    required UserRole? actorRole,
+  }) async {
+    if (!AccessPolicy.canViewAllOrders(actorRole) &&
+        !AccessPolicy.canManageProducts(actorRole)) {
+      throw const AdminPermissionException(
+        'Acceso denegado para consultar el resumen administrativo.',
+      );
+    }
+    return AdminSummarySnapshot.fromState(
+      productos: _products.values.toList(growable: false),
+      pedidos: _orders.values.toList(growable: false),
+    );
   }
 
   @override
