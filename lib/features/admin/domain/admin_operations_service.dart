@@ -2,6 +2,9 @@ import '../../../core/models/order_status.dart';
 import '../../../core/models/pedido.dart';
 import '../../../core/models/producto.dart';
 import '../../../core/security/access_policy.dart';
+import '../data/admin_summary_snapshot.dart';
+import '../data/in_memory_admin_repository.dart';
+import 'admin_order_filter.dart';
 import 'admin_order_repository.dart';
 import 'admin_product_repository.dart';
 
@@ -79,6 +82,28 @@ class AdminOperationsService {
     return _orderRepository.getOrdersByStatus(
       actorRole: actorRole,
       status: filterByStatus,
+    );
+  }
+
+  Future<List<Pedido>> searchOrders({
+    required UserRole? actorRole,
+    required AdminOrderFilter filter,
+  }) {
+    return _orderRepository.getFilteredOrders(
+      actorRole: actorRole,
+      filter: filter,
+    );
+  }
+
+  Future<AdminSummarySnapshot> loadSummary({
+    required UserRole? actorRole,
+  }) async {
+    final repo = _orderRepository;
+    if (repo is InMemoryAdminRepository) {
+      return repo.buildSummary(actorRole: actorRole);
+    }
+    throw UnsupportedError(
+      'El repositorio actual no soporta buildSummary directamente.',
     );
   }
 
