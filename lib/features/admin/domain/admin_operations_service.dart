@@ -3,7 +3,9 @@ import '../../../core/models/pedido.dart';
 import '../../../core/models/producto.dart';
 import '../../../core/security/access_policy.dart';
 import '../data/admin_summary_snapshot.dart';
+import '../data/firestore_admin_repository.dart';
 import '../data/in_memory_admin_repository.dart';
+import 'admin_dashboard_alert.dart';
 import 'admin_order_filter.dart';
 import 'admin_order_repository.dart';
 import 'admin_product_repository.dart';
@@ -102,8 +104,32 @@ class AdminOperationsService {
     if (repo is InMemoryAdminRepository) {
       return repo.buildSummary(actorRole: actorRole);
     }
+    if (repo is FirestoreAdminRepository) {
+      return repo.buildSummary(actorRole: actorRole);
+    }
     throw UnsupportedError(
       'El repositorio actual no soporta buildSummary directamente.',
+    );
+  }
+
+  Future<List<AdminDashboardAlert>> loadOperationalAlerts({
+    required UserRole? actorRole,
+    int lowStockThreshold = 3,
+  }) async {
+    if (!AccessPolicy.canViewAllOrders(actorRole) &&
+        !AccessPolicy.canManageProducts(actorRole)) {
+      throw const AdminPermissionException(
+        'Acceso denegado para consultar alertas operativas.',
+      );
+    }
+    final productos = await _productRepository.getAllProducts();
+    final pedidos = await _orderRepository.getAllOrders(
+      actorRole: UserRole.admin,
+    );
+    return AdminDashboardAlert.evaluate(
+      productos: productos,
+      pedidos: pedidos,
+      lowStockThreshold: lowStockThreshold,
     );
   }
 
