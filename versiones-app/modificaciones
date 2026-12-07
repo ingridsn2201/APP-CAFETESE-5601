@@ -1,0 +1,1299 @@
+import 'package:flutter/material.dart';
+
+import '../app/routes.dart';
+import '../data/mock_productos.dart';
+import '../models/pedido.dart';
+import '../models/producto.dart';
+import '../state/app_state.dart';
+import '../theme/app_theme.dart';
+import '../utils/iconos_producto.dart';
+import '../widgets/aviso_pedido.dart';
+import '../widgets/contenido_adaptable.dart';
+import '../widgets/empty_state.dart';
+
+class AdminScreen extends StatefulWidget {
+  const AdminScreen({super.key});
+
+  @override
+  State<AdminScreen> createState() => _AdminScreenState();
+}
+
+class _AdminScreenState extends State<AdminScreen> {
+  final _busquedaProducto = TextEditingController();
+  final _busquedaPedido = TextEditingController();
+  int _tab = 0;
+  String _categoriaProducto = 'Todas';
+  String _filtroPedido = 'Todos';
+
+  @override
+  void dispose() {
+    _busquedaProducto.dispose();
+    _busquedaPedido.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Theme(
+    data: AdminTheme.data,
+    child: ScaffoldMessenger(child: Builder(builder: _buildPanel)),
+  );
+
+  Widget _buildPanel(BuildContext context) {
+    final appState = AppStateScope.of(context);
+    final scheme = Theme.of(context).colorScheme;
+
+    if (!appState.usuario.esAdministrador) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Panel administrativo')),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const EmptyState(
+                  icon: Icons.lock_outline,
+                  titulo: 'Acceso restringido',
+                  mensaje: 'Esta sección está disponible únicamente para cuentas administradoras.',
+                ),
+                const SizedBox(height: 18),
+                FilledButton.icon(
+                  onPressed: () => Navigator.pushNamedAndRemoveUntil(
+                    context,
+                    AppRoutes.login,
+                    (route) => false,
+                  ),
+                  icon: const Icon(Icons.login),
+                  label: const Text('Volver al inicio de sesión'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final disponibles = appState.productos
+        .where((p) => p.disponible && p.cantidadDisponible > 0)
+        .length;
+    final agotados = appState.productos.length - disponibles;
+    final activos = appState.pedidos
+        .where(
+          (p) =>
+              p.estado != EstadoPedido.entregado &&
+              p.estado != EstadoPedido.cancelado,
+        )
+        .length;
+    final pendientes = appState.pedidos
+        .where((p) => p.estado == EstadoPedido.recibido)
+        .length;
+    final ancho = MediaQuery.sizeOf(context).width;
+    final navegacionLateral = ancho >= 960;
+    final panel = IndexedStack(
+      index: _tab,
+      children: [
+        _buildDashboard(
+          context,
+          appState,
+          totalProductos: appState.productos.length,
+          disponibles: disponibles,
+          agotados: agotados,
+          totalPedidos: appState.pedidos.length,
+          activos: activos,
+          pendientes: pendientes,
+          onGoProductos: () => setState(() => _tab = 1),
+          onGoPedidos: () => setState(() => _tab = 2),
+        ),
+        _buildProductos(context, appState),
+        _buildPedidos(context, appState),
+      ],
+    );
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Row(
+          children: [
+            const _AdminIcon(icon: Icons.local_cafe, size: 38, accent: true),
+            const SizedBox(width: 10),
+            const Flexible(child: Text('Cafetería TESE')),
+          ],
+        ),
+        actions: [
+          if (ancho >= 480)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: Center(
+                child: Text(
+                  'Administrador',
+                  style: Theme.of(context).textTheme.labelLarge
+                      ?.copyWith(color: scheme.onPrimary),
+                ),
+              ),
+            ),
+          PopupMenuButton<String>(
+            tooltip: 'Opciones de cuenta',
+            iconColor: scheme.onPrimary,
+            onSelected: (value) {
+              if (value == 'cliente') {
+                Navigator.pushNamedAndRemoveUntil(
+                  context,
+                  AppRoutes.menu,
+                  (route) => false,
+                );
+              } else if (value == 'salir') {
+                appState.cerrarSesion();
+                Navigator.pushNamedAndRemoveUntil(
+                  context,
+                  AppRoutes.login,
+                  (route) => false,
+                );
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: 'cliente',
+                child: Text('Abrir vista de cliente'),
+              ),
+              PopupMenuItem(value: 'salir', child: Text('Cerrar sesión')),
+            ],
+          ),
+        ],
+      ),
+      body: SafeArea(
+        bottom: navegacionLateral,
+        child: Row(
+          children: [
+            if (navegacionLateral)
+              NavigationRail(
+                selectedIndex: _tab,
+                scrollable: true,
+                leading: const SizedBox(height: 16),
+                labelType: NavigationRailLabelType.all,
+                onDestinationSelected: (index) => setState(() => _tab = index),
+                destinations: [
+                  for (final (label, icon) in _destinos)
+                    NavigationRailDestination(
+                      icon: Icon(icon),
+                      label: Text(label),
+                    ),
+                ],
+              ),
+            Expanded(child: panel),
+          ],
+        ),
+      ),
+      bottomNavigationBar: navegacionLateral
+          ? null
+          : NavigationBar(
+              selectedIndex: _tab,
+              onDestinationSelected: (index) => setState(() => _tab = index),
+              destinations: [
+                for (final (label, icon) in _destinos)
+                  NavigationDestination(icon: Icon(icon), label: label),
+              ],
+            ),
+    );
+  }
+
+  static const _destinos = [
+    ('Inicio', Icons.dashboard_outlined),
+    ('Productos', Icons.inventory_2_outlined),
+    ('Pedidos', Icons.receipt_long_outlined),
+  ];
+
+  Widget _pageBody(
+    BuildContext context,
+    List<Widget> children, {
+    required String storageKey,
+  }) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth
+            .clamp(0.0, ContenidoAdaptable.anchoMaximo)
+            .toDouble();
+        return Align(
+          alignment: Alignment.topCenter,
+          child: SizedBox(
+            width: width,
+            child: ListView(
+              key: PageStorageKey(storageKey),
+              padding: EdgeInsets.symmetric(
+                horizontal: constraints.maxWidth < 500 ? 16 : 28,
+                vertical: 24,
+              ),
+              children: children,
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildDashboard(
+    BuildContext context,
+    AppState state, {
+    required int totalProductos,
+    required int disponibles,
+    required int agotados,
+    required int totalPedidos,
+    required int activos,
+    required int pendientes,
+    required VoidCallback onGoProductos,
+    required VoidCallback onGoPedidos,
+  }) {
+    final recientes = state.pedidos.reversed.take(5).toList();
+    final scheme = Theme.of(context).colorScheme;
+    return _pageBody(context, [
+      const _PageHeading(
+        title: 'Panel administrativo',
+        subtitle:
+            'Resumen de productos, disponibilidad y pedidos de la cafetería.',
+      ),
+      const SizedBox(height: 24),
+      LayoutBuilder(
+        builder: (context, constraints) {
+          final columns = constraints.maxWidth >= 800
+              ? 4
+              : (constraints.maxWidth >= 480 ? 2 : 1);
+          final cards = [
+            _StatCard(
+              titulo: 'Productos del catálogo',
+              valor: '$totalProductos',
+              detalle: '$agotados no disponibles',
+              icono: Icons.restaurant_menu,
+              color: scheme.primary,
+            ),
+            _StatCard(
+              titulo: 'Disponibles',
+              valor: '$disponibles',
+              detalle: 'Con existencias para venta',
+              icono: Icons.check_circle_outline,
+              color: AdminTheme.disponible,
+            ),
+            _StatCard(
+              titulo: 'Pedidos activos',
+              valor: '$activos',
+              detalle: '$pendientes por revisar',
+              icono: Icons.shopping_bag_outlined,
+              color: AdminTheme.recibido,
+            ),
+            _StatCard(
+              titulo: 'Pedidos totales',
+              valor: '$totalPedidos',
+              detalle: 'Registrados en esta sesión',
+              icono: Icons.receipt_long_outlined,
+              color: scheme.onSecondary,
+              background: scheme.secondary,
+            ),
+          ];
+          final anchoTarjeta =
+              (constraints.maxWidth - 12 * (columns - 1)) / columns;
+          return Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            children: [
+              for (final card in cards)
+                SizedBox(width: anchoTarjeta, child: card),
+            ],
+          );
+        },
+      ),
+      const SizedBox(height: 28),
+      const _SectionHeading(title: 'Accesos rápidos'),
+      const SizedBox(height: 12),
+      LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth >= 760;
+          final actions = [
+            _QuickAction(
+              icon: Icons.add_box_outlined,
+              accent: true,
+              title: 'Agregar producto',
+              subtitle: 'Registrar un nuevo artículo',
+              onTap: () async {
+                await _mostrarEditorProducto(context, state);
+              },
+            ),
+            _QuickAction(
+              icon: Icons.inventory_outlined,
+              title: 'Gestionar productos',
+              subtitle: 'Editar precios y disponibilidad',
+              onTap: onGoProductos,
+            ),
+            _QuickAction(
+              icon: Icons.receipt_long_outlined,
+              title: 'Gestionar pedidos',
+              subtitle: 'Revisar y actualizar estados',
+              onTap: onGoPedidos,
+            ),
+          ];
+          if (!wide) {
+            return Column(
+              children: [
+                for (final action in actions)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: action,
+                  ),
+              ],
+            );
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var i = 0; i < actions.length; i++)
+                Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      right: i == actions.length - 1 ? 0 : 12,
+                    ),
+                    child: actions[i],
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+      const SizedBox(height: 28),
+      const _SectionHeading(title: 'Pedidos recientes'),
+      const SizedBox(height: 12),
+      if (recientes.isEmpty)
+        const EmptyState(
+          icon: Icons.receipt_long_outlined,
+          titulo: 'Aún no hay pedidos',
+          mensaje: 'Cuando un cliente confirme una orden, aparecerá en esta sección.',
+        )
+      else
+        Card(
+          child: Column(
+            children: [
+              for (var i = 0; i < recientes.length; i++) ...[
+                _RecentOrderRow(pedido: recientes[i]),
+                if (i < recientes.length - 1)
+                  const Divider(height: 1, indent: 16, endIndent: 16),
+              ],
+            ],
+          ),
+        ),
+      const SizedBox(height: 20),
+      const AvisoPedido(
+        texto: 'Los cambios de esta demostración se guardan durante la sesión de la app.',
+      ),
+    ], storageKey: 'admin-dashboard');
+  }
+
+  Widget _buildProductos(BuildContext context, AppState state) {
+    final categorias = [
+      'Todas',
+      ...{for (final p in state.productos) p.categoria},
+    ];
+    final categoriaActiva = categorias.contains(_categoriaProducto)
+        ? _categoriaProducto
+        : 'Todas';
+    final filtrados = state.productos.where((producto) {
+      final texto = '${producto.nombre} ${producto.descripcion}'.toLowerCase();
+      final coincideTexto = texto.contains(
+        _busquedaProducto.text.toLowerCase(),
+      );
+      final coincideCategoria =
+          categoriaActiva == 'Todas' || producto.categoria == categoriaActiva;
+      return coincideTexto && coincideCategoria;
+    }).toList();
+
+    return _pageBody(context, [
+      _PageHeading(
+        title: 'Gestión de productos',
+        subtitle: 'Crea, edita y controla la disponibilidad del catálogo.',
+        action: FilledButton.icon(
+          onPressed: () => _mostrarEditorProducto(context, state),
+          icon: const Icon(Icons.add),
+          label: const Text('Agregar'),
+        ),
+      ),
+      const SizedBox(height: 20),
+      _FiltrosAdmin(
+        busqueda: TextField(
+          decoration: const InputDecoration(
+            prefixIcon: Icon(Icons.search),
+            labelText: 'Buscar producto',
+            hintText: 'Nombre o descripción',
+          ),
+          controller: _busquedaProducto,
+          onChanged: (_) => setState(() {}),
+        ),
+        selector: DropdownButtonFormField<String>(
+          initialValue: categoriaActiva,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Filtrar por categoría'),
+          items: categorias
+              .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+              .toList(),
+          onChanged: (value) =>
+              setState(() => _categoriaProducto = value ?? 'Todas'),
+        ),
+      ),
+      const SizedBox(height: 16),
+      Row(
+        children: [
+          Icon(
+            Icons.info_outline,
+            size: 18,
+            color: Theme.of(context).colorScheme.primary,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '${filtrados.length} producto(s). Desactiva un producto si no está disponible para la venta.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 10),
+      if (filtrados.isEmpty)
+        const EmptyState(
+          icon: Icons.search_off,
+          titulo: 'Sin resultados',
+          mensaje: 'Prueba con otro nombre o categoría.',
+        )
+      else
+        for (final producto in filtrados) ...[
+          _AdminProductTile(
+            producto: producto,
+            onEdit: () =>
+                _mostrarEditorProducto(context, state, producto: producto),
+            onToggle: () {
+              if (!producto.disponible && producto.cantidadDisponible <= 0) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    backgroundColor: Theme.of(context).colorScheme.error,
+                    content: const Text(
+                      'Registra existencias en Editar producto antes de habilitarlo.',
+                    ),
+                  ),
+                );
+                return;
+              }
+              state.alternarDisponibilidad(producto.id);
+            },
+          ),
+          const SizedBox(height: 10),
+        ],
+      const SizedBox(height: 16),
+      const AvisoPedido(
+        texto: 'Los cambios de esta demostración se guardan durante la sesión de la app.',
+      ),
+    ], storageKey: 'admin-products');
+  }
+
+  Widget _buildPedidos(BuildContext context, AppState state) {
+    final pedidos = state.pedidos.reversed.where((pedido) {
+      final query = _busquedaPedido.text.toLowerCase();
+      final coincideTexto = pedido.id.toLowerCase().contains(query);
+      final coincideEstado =
+          _filtroPedido == 'Todos' || pedido.estado.etiqueta == _filtroPedido;
+      return coincideTexto && coincideEstado;
+    }).toList();
+
+    return _pageBody(context, [
+      const _PageHeading(
+        title: 'Gestión de pedidos',
+        subtitle:
+            'Consulta las órdenes y actualiza su avance hasta la entrega.',
+      ),
+      const SizedBox(height: 20),
+      _FiltrosAdmin(
+        busqueda: TextField(
+          decoration: const InputDecoration(
+            prefixIcon: Icon(Icons.search),
+            labelText: 'Buscar pedido',
+            hintText: 'Ej. TESE-001',
+          ),
+          controller: _busquedaPedido,
+          onChanged: (_) => setState(() {}),
+        ),
+        selector: DropdownButtonFormField<String>(
+          initialValue: _filtroPedido,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Filtrar por estado'),
+          items: [
+            'Todos',
+            ...EstadoPedido.values.map((e) => e.etiqueta),
+          ].map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
+          onChanged: (value) =>
+              setState(() => _filtroPedido = value ?? 'Todos'),
+        ),
+      ),
+      const SizedBox(height: 16),
+      if (pedidos.isEmpty) ...[
+        EmptyState(
+          icon: state.pedidos.isEmpty
+              ? Icons.receipt_long_outlined
+              : Icons.search_off,
+          titulo: state.pedidos.isEmpty
+              ? 'Aún no hay pedidos'
+              : 'Sin resultados',
+          mensaje: state.pedidos.isEmpty
+              ? 'Aquí aparecerán los pedidos confirmados.'
+              : 'Prueba con otro folio o estado.',
+        ),
+        const SizedBox(height: 12),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton.icon(
+            onPressed: () => setState(() => _tab = 0),
+            icon: const Icon(Icons.dashboard_outlined),
+            label: const Text('Volver al inicio del panel'),
+          ),
+        ),
+      ] else
+        for (final pedido in pedidos) ...[
+          _AdminOrderTile(
+            key: ValueKey(pedido.id),
+            pedido: pedido,
+            onChanged: (estado) =>
+                _confirmarCambioEstado(context, state, pedido, estado),
+          ),
+          const SizedBox(height: 12),
+        ],
+      const SizedBox(height: 16),
+      const AvisoPedido(
+        texto: 'Los cambios de esta demostración se guardan durante la sesión de la app.',
+      ),
+    ], storageKey: 'admin-orders');
+  }
+
+  Future<void> _confirmarCambioEstado(
+    BuildContext context,
+    AppState state,
+    Pedido pedido,
+    EstadoPedido estado,
+  ) async {
+    final confirmado = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Actualizar pedido'),
+        content: Text(
+          '¿Cambiar el pedido ${pedido.id} a "${estado.etiqueta}"?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Confirmar'),
+          ),
+        ],
+      ),
+    );
+    if (confirmado == true && context.mounted) {
+      state.actualizarEstadoPedido(pedido.id, estado);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Pedido ${pedido.id}: ${estado.etiqueta.toLowerCase()}.',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _mostrarEditorProducto(
+    BuildContext context,
+    AppState state, {
+    Producto? producto,
+  }) async {
+    final guardado = await showDialog<Producto>(
+      context: context,
+      builder: (_) => _EditorProducto(producto: producto),
+    );
+    if (guardado == null || !context.mounted) return;
+
+    state.guardarProducto(guardado);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          producto == null
+              ? 'Producto agregado al catálogo.'
+              : 'Producto actualizado.',
+        ),
+      ),
+    );
+  }
+}
+
+class _PageHeading extends StatelessWidget {
+  const _PageHeading({
+    required this.title,
+    required this.subtitle,
+    this.action,
+  });
+
+  final String title;
+  final String subtitle;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final heading = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title, style: theme.textTheme.headlineMedium),
+        const SizedBox(height: 6),
+        Text(
+          subtitle,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+    final button = action;
+    if (button == null) return heading;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= 540) {
+          return Row(
+            children: [
+              Expanded(child: heading),
+              const SizedBox(width: 16),
+              button,
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [heading, const SizedBox(height: 12), button],
+        );
+      },
+    );
+  }
+}
+
+class _FiltrosAdmin extends StatelessWidget {
+  const _FiltrosAdmin({required this.busqueda, required this.selector});
+
+  final Widget busqueda;
+  final Widget selector;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            if (constraints.maxWidth >= 650 &&
+                MediaQuery.textScalerOf(context).scale(16) <= 20) {
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(flex: 3, child: busqueda),
+                  const SizedBox(width: 12),
+                  Expanded(flex: 2, child: selector),
+                ],
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [busqueda, const SizedBox(height: 10), selector],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _EditorProducto extends StatefulWidget {
+  const _EditorProducto({required this.producto});
+
+  final Producto? producto;
+
+  @override
+  State<_EditorProducto> createState() => _EditorProductoState();
+}
+
+class _EditorProductoState extends State<_EditorProducto> {
+  static const _iconos = {
+    'restaurant': 'Restaurante',
+    'breakfast_dining': 'Desayuno',
+    'local_drink': 'Bebida',
+    'local_cafe': 'Café',
+    'lunch_dining': 'Comida',
+    'dinner_dining': 'Platillo',
+    'cake': 'Postre',
+  };
+
+  final _formKey = GlobalKey<FormState>();
+  late final _nombre = TextEditingController(text: widget.producto?.nombre);
+  late final _descripcion = TextEditingController(
+    text: widget.producto?.descripcion,
+  );
+  late final _precio = TextEditingController(
+    text: widget.producto?.precio.toStringAsFixed(2),
+  );
+  late final _cantidad = TextEditingController(
+    text: '${widget.producto?.cantidadDisponible ?? 5}',
+  );
+  late String _categoria = widget.producto?.categoria ?? categoriasMock.first;
+  late String _icono = widget.producto?.icono ?? 'restaurant';
+  late bool _disponible = widget.producto?.disponible ?? true;
+
+  @override
+  void dispose() {
+    _nombre.dispose();
+    _descripcion.dispose();
+    _precio.dispose();
+    _cantidad.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final precio = TextFormField(
+      controller: _precio,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      decoration: const InputDecoration(labelText: 'Precio (MXN)'),
+      validator: (texto) {
+        final valor = _leerPrecio(texto ?? '');
+        return valor == null || !valor.isFinite || valor <= 0
+            ? 'Precio inválido.'
+            : null;
+      },
+    );
+    final existencias = TextFormField(
+      controller: _cantidad,
+      keyboardType: TextInputType.number,
+      decoration: const InputDecoration(labelText: 'Existencias'),
+      validator: (texto) {
+        final valor = int.tryParse((texto ?? '').trim());
+        return valor == null || valor < 0 ? 'Cantidad inválida.' : null;
+      },
+    );
+    final camposEnFila =
+        MediaQuery.sizeOf(context).width >= 540 &&
+        MediaQuery.textScalerOf(context).scale(16) <= 20;
+    return AlertDialog(
+      title: Text(
+        widget.producto == null ? 'Agregar producto' : 'Editar producto',
+      ),
+      scrollable: true,
+      content: SizedBox(
+        width: ContenidoAdaptable.anchoFormulario,
+        child: Form(
+          key: _formKey,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                controller: _nombre,
+                decoration: const InputDecoration(
+                  labelText: 'Nombre del producto',
+                ),
+                validator: (texto) =>
+                    (texto ?? '').trim().isEmpty ? 'Ingresa el nombre.' : null,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _descripcion,
+                maxLines: 2,
+                decoration: const InputDecoration(labelText: 'Descripción'),
+                validator: (texto) => (texto ?? '').trim().isEmpty
+                    ? 'Ingresa una descripción.'
+                    : null,
+              ),
+              const SizedBox(height: 12),
+              if (camposEnFila)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: precio),
+                    const SizedBox(width: 12),
+                    Expanded(child: existencias),
+                  ],
+                )
+              else ...[
+                precio,
+                const SizedBox(height: 12),
+                existencias,
+              ],
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: _categoria,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Categoría'),
+                items: {...categoriasMock, _categoria}
+                    .map(
+                      (categoria) => DropdownMenuItem(
+                        value: categoria,
+                        child: Text(categoria),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (categoria) {
+                  if (categoria != null) _categoria = categoria;
+                },
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: _icono,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Icono del producto',
+                ),
+                items: {_icono: _iconos[_icono] ?? _icono, ..._iconos}.entries
+                    .map(
+                      (opcion) => DropdownMenuItem(
+                        value: opcion.key,
+                        child: Text(opcion.value),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (icono) {
+                  if (icono != null) _icono = icono;
+                },
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                value: _disponible,
+                activeTrackColor: AdminTheme.disponible,
+                title: const Text('Producto disponible'),
+                subtitle: const Text(
+                  'Desactívalo para retirarlo temporalmente de la venta.',
+                ),
+                onChanged: (valor) => setState(() => _disponible = valor),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: _guardar,
+          child: const Text('Guardar producto'),
+        ),
+      ],
+    );
+  }
+
+  double? _leerPrecio(String texto) =>
+      double.tryParse(texto.trim().replaceAll(',', '.'));
+
+  void _guardar() {
+    if (!_formKey.currentState!.validate()) return;
+    final unidades = int.parse(_cantidad.text.trim());
+    Navigator.pop(
+      context,
+      Producto(
+        id: widget.producto?.id ?? 'p${DateTime.now().millisecondsSinceEpoch}',
+        nombre: _nombre.text.trim(),
+        descripcion: _descripcion.text.trim(),
+        precio: _leerPrecio(_precio.text)!,
+        categoria: _categoria,
+        icono: _icono,
+        disponible: _disponible && unidades > 0,
+        cantidadDisponible: unidades,
+      ),
+    );
+  }
+}
+
+class _StatCard extends StatelessWidget {
+  const _StatCard({
+    required this.titulo,
+    required this.valor,
+    required this.detalle,
+    required this.icono,
+    required this.color,
+    this.background,
+  });
+
+  final String titulo;
+  final String valor;
+  final String detalle;
+  final IconData icono;
+  final Color color;
+  final Color? background;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                _AdminIcon(icon: icono, color: color, background: background),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(titulo, style: theme.textTheme.titleSmall),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(valor, style: theme.textTheme.headlineMedium),
+            const SizedBox(height: 3),
+            Text(
+              detalle,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SectionHeading extends StatelessWidget {
+  const _SectionHeading({required this.title});
+  final String title;
+
+  @override
+  Widget build(BuildContext context) =>
+      Text(title, style: Theme.of(context).textTheme.titleLarge);
+}
+
+class _AdminIcon extends StatelessWidget {
+  const _AdminIcon({
+    required this.icon,
+    this.size = 44,
+    this.accent = false,
+    this.color,
+    this.background,
+  });
+
+  final IconData icon;
+  final double size;
+  final bool accent;
+  final Color? color;
+  final Color? background;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final foreground = color ?? scheme.primary;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color:
+            background ??
+            (accent ? scheme.secondary : foreground.withValues(alpha: .09)),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Icon(icon, color: foreground, size: 22),
+    );
+  }
+}
+
+class _QuickAction extends StatelessWidget {
+  const _QuickAction({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+    this.accent = false,
+  });
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+  final bool accent;
+  @override
+  Widget build(BuildContext context) => Card(
+    child: InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            _AdminIcon(icon: icon, accent: accent),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: Theme.of(context).textTheme.titleSmall),
+                  const SizedBox(height: 4),
+                  Text(
+                    subtitle,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Icon(
+              Icons.chevron_right,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class _AdminProductTile extends StatelessWidget {
+  const _AdminProductTile({
+    required this.producto,
+    required this.onEdit,
+    required this.onToggle,
+  });
+  final Producto producto;
+  final VoidCallback onEdit;
+  final VoidCallback onToggle;
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final activo = producto.disponible && producto.cantidadDisponible > 0;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _AdminIcon(icon: iconoProducto(producto.icono)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(producto.nombre, style: theme.textTheme.titleMedium),
+                  const SizedBox(height: 3),
+                  Text(
+                    producto.categoria,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    '\$${producto.precio.toStringAsFixed(2)} · Existencias: ${producto.cantidadDisponible}',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 6),
+                  _StatusPill(
+                    text: activo
+                        ? 'Disponible'
+                        : producto.cantidadDisponible == 0
+                        ? 'Agotado'
+                        : 'Desactivado',
+                    color: activo
+                        ? AdminTheme.disponible
+                        : AdminTheme.noDisponible,
+                  ),
+                ],
+              ),
+            ),
+            Column(
+              children: [
+                IconButton(
+                  tooltip: 'Editar producto',
+                  onPressed: onEdit,
+                  icon: const Icon(Icons.edit_outlined),
+                ),
+                Switch.adaptive(
+                  value: activo,
+                  activeTrackColor: AdminTheme.disponible,
+                  onChanged: (_) => onToggle(),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AdminOrderTile extends StatelessWidget {
+  const _AdminOrderTile({
+    required this.pedido,
+    required this.onChanged,
+    super.key,
+  });
+  final Pedido pedido;
+  final ValueChanged<EstadoPedido> onChanged;
+  @override
+  Widget build(BuildContext context) => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Pedido #${pedido.id}',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      _formatDate(pedido.fechaCreacion),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              Text(
+                '\$${pedido.total.toStringAsFixed(2)}',
+                style: Theme.of(context).textTheme.titleMedium
+                    ?.copyWith(color: Theme.of(context).colorScheme.primary),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            '${pedido.items.fold<int>(0, (sum, item) => sum + item.cantidad)} artículo(s) · ${pedido.items.map((i) => i.producto.nombre).join(', ')}',
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+          ),
+          const SizedBox(height: 12),
+          const Divider(height: 1),
+          const SizedBox(height: 16),
+          InputDecorator(
+            decoration: const InputDecoration(
+              labelText: 'Estado del pedido',
+              prefixIcon: Icon(Icons.sync_alt),
+            ),
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<EstadoPedido>(
+                key: ValueKey('estado-${pedido.id}'),
+                value: pedido.estado,
+                isExpanded: true,
+                isDense: true,
+                items: EstadoPedido.values
+                    .map(
+                      (estado) => DropdownMenuItem(
+                        value: estado,
+                        child: Text(
+                          estado.etiqueta,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: _colorEstado(estado),
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (estado) {
+                  if (estado != null && estado != pedido.estado) {
+                    onChanged(estado);
+                  }
+                },
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _RecentOrderRow extends StatelessWidget {
+  const _RecentOrderRow({required this.pedido});
+  final Pedido pedido;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+    child: Row(
+      children: [
+        const _AdminIcon(icon: Icons.receipt_long_outlined, size: 38),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '#${pedido.id}',
+                style: const TextStyle(fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                '${pedido.items.length} concepto(s) · ${_formatDate(pedido.fechaCreacion)}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                '\$${pedido.total.toStringAsFixed(2)}',
+                style: const TextStyle(fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 4),
+              _StatusPill(
+                text: pedido.estado.etiqueta,
+                color: _colorEstado(pedido.estado),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _StatusPill extends StatelessWidget {
+  const _StatusPill({required this.text, required this.color});
+  final String text;
+  final Color color;
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: .12),
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: Text(
+      text,
+      textAlign: TextAlign.center,
+      style: Theme.of(context).textTheme.labelMedium
+          ?.copyWith(color: color, fontWeight: FontWeight.w800),
+    ),
+  );
+}
+
+Color _colorEstado(EstadoPedido estado) => switch (estado) {
+  EstadoPedido.recibido => AdminTheme.recibido,
+  EstadoPedido.enPreparacion => AdminTheme.enPreparacion,
+  EstadoPedido.listo => AdminTheme.listo,
+  EstadoPedido.entregado => AdminTheme.entregado,
+  EstadoPedido.cancelado => AdminTheme.cancelado,
+};
+
+String _formatDate(DateTime date) {
+  final d = date.day.toString().padLeft(2, '0');
+  final m = date.month.toString().padLeft(2, '0');
+  final h = date.hour.toString().padLeft(2, '0');
+  final min = date.minute.toString().padLeft(2, '0');
+  return '$d/$m/${date.year} · $h:$min';
+}
