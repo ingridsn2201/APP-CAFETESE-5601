@@ -2,36 +2,61 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 class AppUser {
   final String uid;
-  final String nombre;
+  final String nombreCompleto;
   final String correo;
-  final String rol; // 'alumno' o 'admin'
-  final DateTime fechaRegistro;
+  final String rol;
+  final String matricula;
+  final DateTime? fechaRegistro;
 
-  const AppUser({
+  AppUser({
     required this.uid,
-    required this.nombre,
+    String? nombreCompleto,
+    String? nombre,
     required this.correo,
     required this.rol,
-    required this.fechaRegistro,
-  });
+    String? matricula,
+    this.fechaRegistro,
+  })  : nombreCompleto = nombreCompleto ?? nombre ?? '',
+        matricula = matricula ?? '';
 
-  factory AppUser.fromFirestore(
-    DocumentSnapshot> doc,
-  ) {
-    final data = doc.data()!;
+  String get nombre => nombreCompleto;
+
+  factory AppUser.fromMap(Map<String, dynamic> map, String id) {
     return AppUser(
-      uid: doc.id,
-      nombre: data['nombre'] as String? ?? '',
-      correo: data['correo'] as String? ?? '',
-      rol: data['rol'] as String? ?? 'alumno',
-      fechaRegistro: (data['fechaRegistro'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      uid: id,
+      nombreCompleto: map['nombreCompleto'] ?? map['nombre'] ?? '',
+      correo: map['correo'] ?? '',
+      rol: map['rol'] ?? 'Alumno',
+      matricula: map['matricula'] ?? '',
+      fechaRegistro: map['fechaRegistro'] is Timestamp
+          ? (map['fechaRegistro'] as Timestamp).toDate()
+          : null,
     );
   }
 
-  Map<String, dynamic> toFirestore() => {
-    'nombre': nombre,
-    'correo': correo,
-    'rol': rol,
-    'fechaRegistro': Timestamp.fromDate(fechaRegistro),
-  };
+  factory AppUser.fromDocument(DocumentSnapshot doc) {
+    final data = doc.data() as Map<String, dynamic>? ?? {};
+    return AppUser.fromMap(data, doc.id);
+  }
+
+  factory AppUser.fromFirestore(DocumentSnapshot doc, [SnapshotOptions? options]) {
+    final data = doc.data() as Map<String, dynamic>? ?? {};
+    return AppUser.fromMap(data, doc.id);
+  }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'uid': uid,
+      'nombreCompleto': nombreCompleto,
+      'nombre': nombreCompleto,
+      'correo': correo,
+      'rol': rol,
+      'matricula': matricula,
+      if (fechaRegistro != null) 'fechaRegistro': Timestamp.fromDate(fechaRegistro!),
+    };
+  }
+
+  Map<String, dynamic> toFirestore([SetOptions? options]) {
+    return toMap();
+  }
 }

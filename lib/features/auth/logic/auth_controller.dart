@@ -1,5 +1,4 @@
 import 'package:flutter/foundation.dart';
-import 'package:firebase_auth/firebase_auth.dart' as fb_auth;
 import '../data/auth_repository.dart';
 import '../../../core/models/app_user.dart';
 
